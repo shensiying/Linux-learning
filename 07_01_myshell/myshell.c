@@ -27,6 +27,8 @@ int last_code = 0;
 char myenv[LINE_SIZE];
 //int cnt = 0;
 
+//extern char** environ;
+
 char* get_user()
 {
     return getenv("USER");
@@ -109,7 +111,7 @@ int build_command(char* _argv[], int _argc)
     else if(_argc == 2 && strcmp(_argv[0], "export") == 0)
     {
         strcmp(myenv, _argv[1]);
-        //putenv(myenv);
+        putenv(myenv);
 
         return 1;
     }
@@ -129,7 +131,7 @@ int build_command(char* _argv[], int _argc)
         }
         else 
         {
-            printf("%s", _argv[1]);
+            printf("%s\n", _argv[1]);
         }
 
         return 1;
