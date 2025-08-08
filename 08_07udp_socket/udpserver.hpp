@@ -2,6 +2,7 @@
 #include <string>
 #include <cstring>
 #include <strings.h>
+#include <unordered_map>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -9,7 +10,7 @@
 #include "log.hpp"
 #include <functional>
 
-typedef std::function<std::string(const std::string&)> func_t;
+typedef std::function<std::string(const std::string&, const std::string&, uint16_t)> func_t;
 
 std::string defaultIp = "0.0.0.0";
 std::uint16_t defaultPort = 8080;
@@ -62,6 +63,24 @@ public:
 
     }
 
+    void check_user(struct sockaddr_in& client, const std::string& clientip, const uint16_t& clientport)
+    {
+        if(_online_user.count(clientip) == 0)
+        {
+            std::cout << "[" << clientip << ":" << clientport << "] add to online user." << std::endl;
+            _online_user.insert({ clientip, client });
+        }
+    }
+
+    void broadcast(const std::string& clientip, const uint16_t& clientport, const std::string& info)
+    {
+        std::string ret = "[" + clientip + ":" + std::to_string(clientport) + "]# " + info;
+        for(auto ch : _online_user)
+        {
+            sendto(_sockfd, ret.c_str(), ret.size(), 0, (struct sockaddr*)&(ch.second), sizeof(ch.second));
+        }
+    }
+
     void run(func_t func)
     {
         _isrunning = true;
@@ -77,15 +96,20 @@ public:
                 lg(Warning, "recvfrom error, errno : %d, err string: %s", errno, strerror(errno));
                 continue;
             }
+            inbuffer[n] = '\0';
             //lg(Info, "recvfrom success, errno : %d, err string: %s", errno, strerror(errno));
 
-            inbuffer[n] = '\0';
+            uint16_t clientport = ntohs(client.sin_port);
+            std::string clientip = inet_ntoa(client.sin_addr);
 
-            std::string ret = func(inbuffer);
+            check_user(client, clientip, clientport);
 
-            std::cout << ret << std::endl;
+            broadcast(clientip, clientport, inbuffer);
 
-            sendto(_sockfd, ret.c_str(), ret.size(), 0, (struct sockaddr*)&client, len);
+            // std::string ret = func(inbuffer, clientip, clientport);
+            // std::cout << ret << std::endl;
+
+            //sendto(_sockfd, ret.c_str(), ret.size(), 0, (struct sockaddr*)&client, len);
         }
     }
 
@@ -99,4 +123,5 @@ private:
     uint16_t _port;   // 端口号
     int _sockfd;       // 套接字文件描述符
     bool _isrunning;
+    std::unordered_map<std::string, struct sockaddr_in> _online_user;
 };
