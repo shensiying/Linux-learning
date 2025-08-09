@@ -1,0 +1,5 @@
+apple:苹果
+red:红色
+panda:熊猫
+paper:纸
+gift:礼物
