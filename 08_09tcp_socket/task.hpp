@@ -27,19 +27,21 @@ public:
         if(n > 0)
         {
             inbuffer[n] = '\0';
-            std::cout << "client[" << _client_ip << ":" << _client_port << "] say# " << inbuffer << std::endl;
+            std::cout << "client[" << _client_ip << ":" << _client_port << "] Key# " << inbuffer << std::endl;
             init t;
             std::string outbuffer = t.translation(inbuffer);
-            write(_sockfd, outbuffer.c_str(), outbuffer.size());
+
+            if(write(_sockfd, outbuffer.c_str(), outbuffer.size()) < 0)
+            {
+                lg(Warning, "write error, errno: %d, error string: %s", errno, strerror(errno));
+            }
         }
         else if(n == 0)
         {
             lg(Info, "client %s : %d quit", _client_ip.c_str(), _client_port);
         }
 
-
         close(_sockfd);
-
     }
 
     void operator()()

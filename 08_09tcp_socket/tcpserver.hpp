@@ -13,6 +13,7 @@
 #include <arpa/inet.h>
 #include "log.hpp"
 #include "task.hpp"
+#include "daem.hpp"
 #include "threadpool.hpp"
 enum
 {
@@ -123,6 +124,7 @@ public:
 
     void run()
     {
+        Daemon();
         // 启动线程库创建线程
         ThreadPool<Task>* tp = ThreadPool<Task>::getThreadPool();
         tp->start();

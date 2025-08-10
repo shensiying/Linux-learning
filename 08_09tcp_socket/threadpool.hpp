@@ -66,11 +66,11 @@ public:
             }
 
             // 拿到任务
-            //T data = t->pop();
             T task = t->pop();
+            
+            // 完成任务
             task.run();
-            //std::cout << "拿到了一个数据 : " + std::to_string(data) + "\n";
-            //std::cout << t->getName(pthread_self()) +  task.finishTask() + "\n";
+
             t->Unlock();
             usleep(10);
         }
