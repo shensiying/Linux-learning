@@ -1,12 +1,16 @@
 #pragma once
 
 #include <string>
+#include <jsoncpp/json/json.h>
+
+//#define Myself 1
 
 const std::string num_sep = " ";
 const std::string end_sep = "\n";
 
 std::string Encode(const std::string& content)
 {
+    //std::cout << content << std::endl;
     std::string package = std::to_string(content.size());
     package += end_sep;
     package += content;
@@ -54,18 +58,31 @@ public:
     {
         // "a + b" 
         // 构建报文的有效载荷
+#ifdef Myself
         content = std::to_string(_x); 
         content += num_sep;
         content += _op;
         content += num_sep;
         content += std::to_string(_y);
-
         return true;
+
+#else
+        Json::Value root;
+        root["x"] = _x;
+        root["op"] = _op;
+        root["y"] = _y;
+
+        Json::FastWriter w;
+        content = w.write(root);
+        return true;
+
+#endif
     }
 
     bool deserialize(std::string& content)
     {
         // "a + b" 
+#ifdef Myself
         size_t left = content.find(num_sep);
         if(left == std::string::npos)
             return false;
@@ -84,6 +101,19 @@ public:
         _op = content[left + 1];
 
         return true;
+
+#else
+        Json::Value root;
+        Json::Reader r;
+        r.parse(content, root);
+
+        _x = root["x"].asInt();
+        _op = root["op"].asInt();
+        _y = root["y"].asInt();
+
+        return true;
+
+#endif
     }
 
     void Print()
@@ -111,13 +141,27 @@ public:
     {
         // "a + b" 
         // 构建报文的有效载荷
+#ifdef Myself
         content = std::to_string(_result); 
         content += num_sep;
         content += std::to_string(_code);
+        return true;
+
+#else
+        Json::Value root;
+        root["result"] = _result;
+        root["code"] = _code;
+
+        Json::FastWriter w;
+        content = w.write(root);
+
+        return true;
+#endif
     }
 
     bool deserialize(std::string& content)
     {
+#ifdef Myself
         size_t pos = content.find(num_sep);
         if(pos == std::string::npos)
             return false;
@@ -129,6 +173,18 @@ public:
         _code = std::stoi(part2);
 
         return true;
+
+#else
+        Json::Value root;
+        Json::Reader r;
+        r.parse(content, root);
+
+        _result = root["result"].asInt();
+        _code = root["code"].asInt();
+
+        return true;
+
+#endif
     }
 
     void Print()
