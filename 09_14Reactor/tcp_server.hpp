@@ -13,27 +13,33 @@
 class Connection;
 class TcpServer;
 
-const
 
 const int Max_Num = 1024;
 const int Max_Num_Wait_Num = 64;
 
-const int EPOLL_IN = EPOLLIN | EPOLLET;
-const int EPOLL_OUT = EPOLLOUT | EPOLLET;
+const uint32_t EPOLL_IN = EPOLLIN | EPOLLET;
+const uint32_t EPOLL_OUT = EPOLLOUT | EPOLLET;
 
 typedef std::function<void(std::shared_ptr<Connection>)> func_t;
 
 class Connection
 {
 public:
-    Connection(int sockfd, func_t read_cb, func_t write_cb, func_t except_cb, std::shared_ptr<class TcpServer> cb_tcp_server)
+    Connection(int sockfd, func_t read_cb, func_t write_cb, func_t except_cb, std::shared_ptr<class TcpServer> cb_tcp_server, const std::string& ip, uint16_t port)
         : _sockfd(sockfd)
         , _read_cb(read_cb)
         , _write_cb(write_cb)
         , _except_cb(except_cb)
         , _cb_tcp_server(cb_tcp_server)
+        , _ip(ip)
+        , _port(port)
     {
 
+    }
+
+    int GetSockfd()
+    {
+        return _sockfd;
     }
 private:
     int _sockfd;
@@ -46,6 +52,9 @@ public:
     func_t _read_cb;
     func_t _write_cb;
     func_t _except_cb;
+
+    std::string _ip;
+    uint16_t _port;
 
     // 回调指针
     std::shared_ptr<class TcpServer> _cb_tcp_server;
@@ -73,16 +82,18 @@ public:
         _listen_ptr->Bind(_port);
         _listen_ptr->Listen();
         
-        AddConnection(_listen_ptr->GetSockfd(), nullptr, nullptr, nullptr);
+        AddConnection(_listen_ptr->GetSockfd(), EPOLL_IN,
+            std::bind(&TcpServer::Acceptor, this, std::placeholders::_1),
+            nullptr, nullptr);
     }
     
-    void AddConnection(int fd, func_t read_cb, func_t write_cb, func_t except_cb)
+    void AddConnection(int fd, int events, func_t read_cb, func_t write_cb, func_t except_cb, std::string& ip, uint16_t port)
     {
         // 建立新的Connection 节点
-        std::shared_ptr<Connection> newnode(new Connection(fd, read_cb, write_cb, except_cb, (std::shared_ptr<class TcpServer>)this));
+        std::shared_ptr<Connection> newnode(new Connection(fd, read_cb, write_cb, except_cb, (std::shared_ptr<class TcpServer>)this), ip, port);
 
         // 加入epoll中
-        _epoll_ptr->EpollUpdate(EPOLL_CTL_ADD, fd, EPOLL_IN);
+        _epoll_ptr->EpollUpdate(EPOLL_CTL_ADD, fd, events);
 
         //插入 _connections
         _connections[fd] = newnode;
@@ -91,6 +102,60 @@ public:
     void handler(struct epoll_event* events, int num)
     {
 
+    }
+
+    // 连接管理器
+    void Acceptor(std::shared_ptr<Connection> ptr)
+    {
+        int listen_sock = ptr->GetSockfd();
+        while(true)
+        {
+            struct sockaddr_in peer;
+            socklen_t len = sizeof(peer);
+            int sock = ::accept(listen_sock, (struct sockaddr*)(&peer), &len);
+            if(sock > 0)
+            {
+                uint16_t client_port = ntohs(peer.sin_port);
+                char client_ip_buffer[128];
+                inet_ntop(AF_INET, &peer.sin_addr.s_addr, client_ip_buffer, sizeof(client_ip_buffer));
+                SetNonBlock(sock);
+                AddConnection(sock, EPOLL_IN, nullptr, nullptr, nullptr, client_ip_buffer, client_port);
+                PrintSockfd();
+            }
+            else
+            {
+                if(errno == EWOULDBLOCK)
+                    break;
+                else if(errno == EINTR)
+                    continue;
+                else
+                    break;
+            }
+        }
+
+    }
+
+
+    // 事件管理器
+    void Recver(std::shared_ptr<Connection> ptr)
+    {}
+    void Sender(std::shared_ptr<Connection> ptr)
+    {}
+    void Exceoter(std::shared_ptr<Connection> ptr)
+    {}
+    bool IsConnectionSafe(int sockfd)
+    {
+        return _connections.count(sockfd);
+    }
+
+    void PrintSockfd()
+    {
+        std::cout << "已连接的文件描述符 ： ";
+        for(auto& ch : _connections)
+        {
+            std::cout << ch.first << " ";
+        }
+        std::cout << std::endl;
     }
 
     void Dispatcher(int timeout)
@@ -111,19 +176,17 @@ public:
                 if(events & EPOLLHUP)
                      events |= (EPOLLIN | EPOLLOUT);
 
-                if(events & EPOLLIN)
-                {}
+                if((events & EPOLLIN) && IsConnectionSafe(fd))
+                {
+                    if(_connections[fd]->_read_cb)
+                        _connections[fd]->_read_cb(_connections[fd]);
+                }
                 if(events & EPOLLOUT)
-                {}
-
-                if(fd == _listen_ptr->GetSockfd())
                 {
-                    AddConnection(fd, nullptr, nullptr, nullptr);
+                    if(_connections[fd]->_write_cb)
+                        _connections[fd]->_write_cb(_connections[fd]);
                 }
-                else
-                {
 
-                }
             }
         }
     }

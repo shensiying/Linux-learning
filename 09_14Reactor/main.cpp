@@ -1,11 +1,11 @@
-#include "epoll_server.hpp"
+#include "tcp_server.hpp"
 #include <memory>
 
 int main()
 {
-    std::unique_ptr<EpollServer> svr(new EpollServer);
+    std::unique_ptr<TcpServer> svr(new TcpServer);
     svr->ServerInit();
-    svr->run();
+    svr->Run();
         
     return 0;
 }
