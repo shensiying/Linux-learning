@@ -3,12 +3,14 @@
 
 #include <iostream>
 #include <string>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <unordered_map>
 #include "sock.hpp"
 #include "comm.hpp"
 #include "epoller.hpp"
+#include "log.hpp"
 
 class Connection;
 class TcpServer;
@@ -37,9 +39,34 @@ public:
 
     }
 
+    std::string& GetInbuffer()
+    {
+        return inbuffer;
+    } 
+
+    std::string& GetOutbuffer()
+    {
+        return outbuffer;
+    } 
+
     int GetSockfd()
     {
         return _sockfd;
+    }
+
+    void AppendInbuffer(const std::string str)
+    {
+        inbuffer += str;
+    }
+
+    void AppendOutbuffer(const std::string str)
+    {
+        outbuffer = str;
+    }
+
+    void Print()
+    {
+        std::cout << inbuffer << std::endl;
     }
 private:
     int _sockfd;
@@ -64,10 +91,11 @@ public:
 class TcpServer
 {
 public:
-    TcpServer(uint16_t port = 8080)
+    TcpServer(uint16_t port, func_t on_message)
         : _port(port)
         , _listen_ptr(new Sock)
         , _epoll_ptr(new Epoller)
+        , _on_message(on_message)
     {}
 
     ~TcpServer()
@@ -84,13 +112,13 @@ public:
         
         AddConnection(_listen_ptr->GetSockfd(), EPOLL_IN,
             std::bind(&TcpServer::Acceptor, this, std::placeholders::_1),
-            nullptr, nullptr);
+            nullptr, nullptr, "0.0.0.0", 0);
     }
     
-    void AddConnection(int fd, int events, func_t read_cb, func_t write_cb, func_t except_cb, std::string& ip, uint16_t port)
+    void AddConnection(int fd, int events, func_t read_cb, func_t write_cb, func_t except_cb, const std::string& ip, uint16_t port)
     {
         // 建立新的Connection 节点
-        std::shared_ptr<Connection> newnode(new Connection(fd, read_cb, write_cb, except_cb, (std::shared_ptr<class TcpServer>)this), ip, port);
+        std::shared_ptr<Connection> newnode(new Connection(fd, read_cb, write_cb, except_cb, (std::shared_ptr<class TcpServer>)this, ip, port));
 
         // 加入epoll中
         _epoll_ptr->EpollUpdate(EPOLL_CTL_ADD, fd, events);
@@ -99,10 +127,6 @@ public:
         _connections[fd] = newnode;
     }
 
-    void handler(struct epoll_event* events, int num)
-    {
-
-    }
 
     // 连接管理器
     void Acceptor(std::shared_ptr<Connection> ptr)
@@ -119,7 +143,11 @@ public:
                 char client_ip_buffer[128];
                 inet_ntop(AF_INET, &peer.sin_addr.s_addr, client_ip_buffer, sizeof(client_ip_buffer));
                 SetNonBlock(sock);
-                AddConnection(sock, EPOLL_IN, nullptr, nullptr, nullptr, client_ip_buffer, client_port);
+                AddConnection(sock, EPOLL_IN, 
+                std::bind(&TcpServer::Recver, this, std::placeholders::_1),
+                std::bind(&TcpServer::Sender, this, std::placeholders::_1),
+                std::bind(&TcpServer::Expector, this, std::placeholders::_1),
+                client_ip_buffer, client_port);
                 PrintSockfd();
             }
             else
@@ -137,12 +165,117 @@ public:
 
 
     // 事件管理器
-    void Recver(std::shared_ptr<Connection> ptr)
-    {}
-    void Sender(std::shared_ptr<Connection> ptr)
-    {}
-    void Exceoter(std::shared_ptr<Connection> ptr)
-    {}
+    void Recver(std::shared_ptr<Connection> connection)
+    {
+        char buffer[1024];
+        while(1)
+        {
+            memset(buffer, 0, sizeof(buffer));
+            ssize_t n = recv(connection->GetSockfd(), buffer, sizeof(buffer), 0);
+            if(n > 0)
+            {
+                connection->AppendInbuffer(buffer);
+                connection->Print();
+            }
+            else if(n == 0)
+            {
+                // 读完了
+                lg(Info, "sockfd : %d, client info %s : %d quit...",connection->GetSockfd(), connection->_ip.c_str(), connection->_port);
+                connection->_except_cb(connection);
+                break;
+            }
+            else
+            {
+                // 出错了
+                if(errno == EWOULDBLOCK)  // 没有读到数据（非阻塞）
+                    break;
+                else if(errno == EINTR)   // 被异常打断了
+                    continue;
+                else                      // 读取真出错了
+                {
+                    lg(Warning, "sockfd : %d, client info %s : %d recv error...",connection->GetSockfd(), connection->_ip.c_str(), connection->_port);
+                    connection->_except_cb(connection);
+                    return;
+                }
+            }
+        }
+
+        _on_message(connection);
+    }
+
+    void EnableRW(int sockfd, bool flag_read, bool flag_write)
+    {
+        uint32_t events = 0;
+        events |= (flag_read ? EPOLLIN : 0);
+        events |= (flag_write ? EPOLLOUT : 0);
+
+        // 更改对应的 关注事项
+        _epoll_ptr->EpollUpdate(EPOLL_CTL_MOD, sockfd, events);
+    }
+
+    void Sender(std::shared_ptr<Connection> connection)
+    {
+        std::string out_str = connection->GetOutbuffer();
+        while(1)
+        {
+            ssize_t n = send(connection->GetSockfd(), out_str.c_str(), out_str.size(), 0);
+            if(n > 0)
+            {
+                out_str.erase(0, n);
+            }
+            else if(n == 0)
+            {
+                // 发完了
+                return;
+            }
+            else
+            {
+                // 出错了
+                if(errno == EWOULDBLOCK) // 对方接受缓冲区不够了
+                    break;
+                else if(errno == EINTR)  // 被异常打断了
+                    continue;
+                else                     // 发送真出错了
+                {
+                    lg(Warning, "sockfd : %d, client info %s : %d send error...",connection->GetSockfd(), connection->_ip.c_str(), connection->_port);
+                    connection->_except_cb(connection);
+                    return;
+                }
+            }
+        }
+
+        if(out_str.empty())
+        {
+            // 关闭 读 关心
+            EnableRW(connection->GetSockfd(), true, false);
+        }
+        else
+        {
+            // 设置 读 关心
+            EnableRW(connection->GetSockfd(), true, true);
+        }
+    }
+
+    void Expector(std::shared_ptr<Connection> connection)
+    {
+        // std::cout << "处理异常" << std::endl;
+        int sockfd = connection->GetSockfd();
+
+        if(IsConnectionSafe(sockfd) == 0)
+            return; 
+            
+        // 1, 移除对特定fd的关心
+        _epoll_ptr->EpollUpdate(EPOLL_CTL_DEL, sockfd, 0);
+
+        // 2, 关闭文件描述符
+        close(sockfd);
+
+        // 3, 删除对应的connect节点
+        _connections.erase(sockfd);
+
+        lg(Info, "已删除异常的文件描述符sockfd %d 的相关信息", sockfd);
+    }
+
     bool IsConnectionSafe(int sockfd)
     {
         return _connections.count(sockfd);
@@ -150,7 +283,7 @@ public:
 
     void PrintSockfd()
     {
-        std::cout << "已连接的文件描述符 ： ";
+        std::cout << "已连接的文件描述符 : ";
         for(auto& ch : _connections)
         {
             std::cout << ch.first << " ";
@@ -204,4 +337,6 @@ private:
     std::shared_ptr<Epoller> _epoll_ptr;
     uint16_t _port;
     std::unordered_map<int, std::shared_ptr<Connection>> _connections;
+
+    func_t _on_message;
 };
